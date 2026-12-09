@@ -69,6 +69,41 @@ async function toJpeg(file, max, q = .85) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(src, 0, 0, w, h); bmp && bmp.close && bmp.close();
   return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Conversion impossible')), 'image/jpeg', q));
 }
+// Rendu d'une page de PDF (pdf.js chargé à la demande)
+let pdfjsP = null;
+function pdfjs() {
+  if (!pdfjsP) pdfjsP = new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; res(window.pdfjsLib); };
+    s.onerror = () => { pdfjsP = null; rej(new Error('Lecteur PDF indisponible')); }; document.head.appendChild(s);
+  });
+  return pdfjsP;
+}
+async function pageCanvas(file, page) {
+  const lib = await pdfjs();
+  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const pg = await doc.getPage(Math.min(Math.max(1, page || 1), doc.numPages));
+  const v0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: Math.min(4, 2200 / Math.max(v0.width, v0.height)) });
+  const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  await pg.render({ canvasContext: ctx, viewport: vp }).promise; doc.destroy();
+  return c;
+}
+// Découpe la photo du plat repérée par Claude (cadre en fractions de page)
+async function recadrer(file, cadre) {
+  if (!cadre || !(cadre.largeur > .08) || !(cadre.hauteur > .05)) return null;
+  const pdf = !/^image\//.test(file.type);
+  let src;
+  if (pdf) src = await pageCanvas(file, cadre.page);
+  else src = await createImageBitmap(await toJpeg(file, 2200, .92));
+  const W = src.width, H = src.height, m = .006;
+  const x = Math.max(0, (cadre.x + m) * W), y = Math.max(0, (cadre.y + m) * H);
+  const w = Math.min(W - x, (cadre.largeur - 2 * m) * W), h = Math.min(H - y, (cadre.hauteur - 2 * m) * H);
+  if (w < 120 || h < 90) return null;
+  const c = document.createElement('canvas'); c.width = Math.round(w); c.height = Math.round(h);
+  c.getContext('2d').drawImage(src, x, y, w, h, 0, 0, c.width, c.height);
+  return await new Promise(res => c.toBlob(b => res(b), 'image/jpeg', .9));
+}
 async function dataUrlToBlob(d) { return await (await fetch(d)).blob(); }
 // Enregistre une photo d'illustration (grande + vignette), renvoie le chemin
 async function savePhoto(fileOrBlob) {
@@ -498,7 +533,6 @@ function apercu(r, { titre, retour, boutons, extra = '' }) {
   const show = () => {
     openSheet(titre, corpsRecette(r, { apercu: true }) + extra + `<div class="preview-bar"><button class="btn" id="aRetour">Changer les consignes</button><button class="btn" id="aEdit">Retoucher</button>${boutons.map((b, n) => `<button class="btn ${n === 0 ? 'pri' : ''}" data-b="${n}">${esc(b[0])}</button>`).join('')}</div>`, { back: retour, kind: 'apercu' });
     bindCorps(r, true, show);
-    if ($('aPhoto')) { $('aPhoto').checked = !!r._photo; $('aPhoto').onchange = e => { r._photo = e.target.checked; }; }
     $('aRetour').onclick = retour;
     $('aEdit').onclick = () => retouche(r, show);
     document.querySelectorAll('[data-b]').forEach(b => b.onclick = async () => {
@@ -545,9 +579,10 @@ async function accords(r) {
 let imp = { mode: lsg('rc-imp', 'fichier'), files: [], url: '', texte: '', consignes: '' };
 function renderImport() {
   const el = $('vImport');
+  if (imp.mode === 'lot') return renderLot();
   el.innerHTML = `<div class="imp">
     <div class="seg" role="group" aria-label="Source">
-      ${[['fichier', 'Photo ou PDF'], ['lien', 'Lien web'], ['texte', 'Texte ou idée']].map(([k, l]) => `<button data-m="${k}" aria-pressed="${imp.mode === k}">${l}</button>`).join('')}</div>
+      ${[['fichier', 'Photo ou PDF'], ['lot', 'En lot'], ['lien', 'Lien web'], ['texte', 'Texte ou idée']].map(([k, l]) => `<button data-m="${k}" aria-pressed="${imp.mode === k}">${l}</button>`).join('')}</div>
     <div class="card-box">
       ${imp.mode === 'fichier' ? `<div class="drop" id="drop"><span>Photos d'une page de livre, d'une fiche manuscrite, captures d'écran ou PDF.<br>Plusieurs pages possibles.</span>
           <button class="btn pri" id="iPick">${I_CAM}Choisir ou prendre une photo</button></div>
@@ -576,6 +611,102 @@ function renderImport() {
   }
   $('iManuel').onclick = () => editForm({ titre: '', categorie: 'plat', portions: 4, ingredients: [], etapes: [] });
   $('iGo').onclick = lancerImport;
+}
+/* ---------- import en lot : un fichier = une recette ---------- */
+let lot = { items: [], run: false, stop: false, titres: new Set() };
+const ST = { attente: 'En attente', envoi: 'Envoi…', lecture: 'Lecture par Claude…', photo: 'Photo…', ok: 'Ajoutée', doublon: 'Déjà dans le livre', erreur: 'Erreur' };
+function renderLot() {
+  const el = $('vImport');
+  const n = s => lot.items.filter(x => x.statut === s).length;
+  const reste = lot.items.filter(x => x.statut === 'attente' || x.statut === 'erreur').length;
+  el.innerHTML = `<div class="imp">
+    <div class="seg" role="group" aria-label="Source">
+      ${[['fichier', 'Photo ou PDF'], ['lot', 'En lot'], ['lien', 'Lien web'], ['texte', 'Texte ou idée']].map(([k, l]) => `<button data-m="${k}" aria-pressed="${imp.mode === k}">${l}</button>`).join('')}</div>
+    <div class="card-box">
+      <div class="drop" id="drop"><span><b>Un fichier = une recette.</b> Sélectionne d'un coup tous les PDF (ou photos) de tes recettes : chacune est lue, mise au propre et rangée avec sa photo.</span>
+        <button class="btn pri" id="lPick" ${lot.run ? 'disabled' : ''}>Choisir les fichiers</button></div>
+      ${lot.items.length ? `<p class="rdesc" style="margin:12px 0 6px;font-size:14px">${plur(lot.items.length, 'fichier')} · ${n('ok')} ajoutée${n('ok') > 1 ? 's' : ''}${n('doublon') ? ` · ${n('doublon')} déjà présente${n('doublon') > 1 ? 's' : ''}` : ''}${n('erreur') ? ` · ${n('erreur')} en erreur` : ''}</p>
+      <div class="list" id="lList">${lot.items.map((x, i) => `<div class="item" style="cursor:default;grid-template-columns:1fr auto">
+        <div style="min-width:0"><div class="t" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.titre || x.f.name)}</div>
+          <div class="s" style="color:${x.statut === 'erreur' ? 'var(--red)' : x.statut === 'ok' ? 'var(--olive)' : 'var(--muted)'}">${ST[x.statut]}${x.msg ? ' — ' + esc(x.msg) : ''}</div></div>
+        <div>${(x.statut === 'ok' || x.statut === 'doublon') && x.recId ? `<button class="btn sm" data-o="${x.recId}">Voir</button>` : x.statut === 'attente' && !lot.run ? `<button class="iconbtn" data-x="${i}" aria-label="Retirer">✕</button>` : x.statut === 'envoi' || x.statut === 'lecture' || x.statut === 'photo' ? '<div class="spin" style="width:22px;height:22px;border-width:3px"></div>' : ''}</div></div>`).join('')}</div>` : ''}
+    </div>
+    <div class="card-box"><label class="field"><span>Consignes communes (facultatif)</span><textarea id="iCons" placeholder="Ex. garde les recettes telles quelles ; ajoute une version Big Green Egg quand c'est pertinent">${esc(imp.consignes)}</textarea></label></div>
+    <div class="foot">${lot.items.some(x => x.statut === 'ok' || x.statut === 'doublon') && !lot.run ? '<button class="btn" id="lClear">Vider la liste</button>' : ''}
+      ${lot.run ? '<button class="btn" id="lStop">Arrêter après les recettes en cours</button>' : reste ? `<button class="btn pri" id="lGo">Importer ${plur(reste, 'recette')}</button>` : ''}</div>
+    ${lot.run ? '<p class="rdesc" style="font-size:14px">Garde l\'app ouverte au premier plan pendant l\'import (environ 30 secondes par recette).</p>' : ''}</div>`;
+  el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { if (lot.run && b.dataset.m !== 'lot') return toast('Import en cours'); garder(); imp.mode = b.dataset.m; lss('rc-imp', imp.mode); renderImport(); });
+  $('iCons').oninput = e => { imp.consignes = e.target.value; };
+  $('lPick').onclick = () => { const i = $('filePick'); i.value = ''; i.onchange = () => ajouterLot(i.files); i.click(); };
+  const d = $('drop');
+  d.ondragover = e => { e.preventDefault(); d.classList.add('over'); }; d.ondragleave = () => d.classList.remove('over');
+  d.ondrop = e => { e.preventDefault(); d.classList.remove('over'); if (!lot.run) ajouterLot(e.dataTransfer.files); };
+  el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { lot.items.splice(+b.dataset.x, 1); renderLot(); });
+  el.querySelectorAll('[data-o]').forEach(b => b.onclick = () => openRecette(b.dataset.o));
+  if ($('lClear')) $('lClear').onclick = () => { lot.items = lot.items.filter(x => x.statut !== 'ok' && x.statut !== 'doublon'); renderLot(); };
+  if ($('lStop')) $('lStop').onclick = () => { lot.stop = true; toast('Arrêt après les recettes en cours'); };
+  if ($('lGo')) $('lGo').onclick = lancerLot;
+}
+function ajouterLot(list) {
+  for (const f of list) {
+    if (!/^image\//.test(f.type) && !/pdf$/i.test(f.type) && !/\.pdf$/i.test(f.name)) { toast(`${f.name} : format non pris en charge`); continue; }
+    if (lot.items.some(x => x.f.name === f.name && x.f.size === f.size)) continue;
+    lot.items.push({ f, pdf: !/^image\//.test(f.type), statut: 'attente' });
+  }
+  renderLot();
+}
+const paintLot = () => { if (view === 'import' && imp.mode === 'lot') renderLot(); };
+async function lancerLot() {
+  garder();
+  lot.run = true; lot.stop = false; lot.titres = new Set();
+  lot.items.forEach(x => { if (x.statut === 'erreur') { x.statut = 'attente'; x.msg = ''; } });
+  let wl = null; try { if ('wakeLock' in navigator) wl = await navigator.wakeLock.request('screen'); } catch {}
+  paintLot();
+  const worker = async () => {
+    for (;;) {
+      if (lot.stop) return;
+      const x = lot.items.find(y => y.statut === 'attente'); if (!x) return;
+      x.statut = 'envoi'; paintLot();
+      await importerUn(x).catch(e => { x.statut = 'erreur'; x.msg = e.message || 'Erreur'; });
+      paintLot();
+    }
+  };
+  await Promise.all([worker(), worker()]);
+  lot.run = false; if (wl) wl.release().catch(() => {});
+  const ok = lot.items.filter(x => x.statut === 'ok').length;
+  paintLot(); toast(lot.stop ? 'Import arrêté' : `Import terminé : ${plur(ok, 'recette ajoutée', 'recettes ajoutées')}`, 4000);
+}
+async function importerUn(x) {
+  const id = uuid(), p = `${foyer.id}/sources/${id}.${x.pdf ? 'pdf' : 'jpg'}`;
+  if (x.pdf && x.f.size > 25e6) throw new Error('fichier de plus de 25 Mo');
+  const u = await sb.storage.from(BUCKET).upload(p, x.pdf ? x.f : await toJpeg(x.f, 2200, .88), { contentType: x.pdf ? 'application/pdf' : 'image/jpeg' });
+  if (u.error) throw u.error;
+  try {
+    x.statut = 'lecture'; paintLot();
+    let data, error;
+    for (let essai = 0; essai < 2; essai++) {
+      ({ data, error } = await sb.functions.invoke('recette', { body: { creer: { consignes: imp.consignes.trim(), fichiers: [{ chemin: p }] } } }));
+      if (!error && data && !data.error) break;
+      if (data && /illisible|indisponible \((429|5\d\d)/i.test(data.error || '')) { await new Promise(r => setTimeout(r, 4000)); continue; }
+      break;
+    }
+    if (error || !data || data.error || data.ia === false) throw new Error(erreurIa(error, data));
+    const cadre = data.recette.photo || null;
+    x.titre = data.recette.titre;
+    const cle = norm(data.recette.titre), dup = R.find(r => norm(r.titre) === cle);
+    if (dup || lot.titres.has(cle)) { x.statut = 'doublon'; x.recId = dup && dup.id; sb.storage.from(BUCKET).remove([p]).catch(() => {}); return; }
+    lot.titres.add(cle);
+    const res = await sb.from('rec_recettes').insert({ ...nettoie(data.recette), consignes: imp.consignes.trim() || null, foyer_id: foyer.id, source_fichier: p }).select().single();
+    if (res.error) throw res.error;
+    let rec = res.data;
+    if (cadre) {
+      x.statut = 'photo'; paintLot();
+      try { const b = await recadrer(x.f, cadre); if (b) { const ph = await savePhoto(b); const up = await sb.from('rec_recettes').update({ photo: ph }).eq('id', rec.id).select().single(); if (!up.error) rec = up.data; } }
+      catch (e) { console.warn('photo', e); }
+    }
+    R = [rec, ...R.filter(r => r.id !== rec.id)]; saveCache();
+    x.statut = 'ok'; x.recId = rec.id; x.msg = rec.photo ? '' : 'sans photo';
+  } catch (e) { if (x.statut !== 'ok') sb.storage.from(BUCKET).remove([p]).catch(() => {}); throw e; }
 }
 function garder() { if ($('iUrl')) imp.url = $('iUrl').value; if ($('iTxt')) imp.texte = $('iTxt').value; if ($('iCons')) imp.consignes = $('iCons').value; }
 function ajouterFichiers(list) {
@@ -616,7 +747,8 @@ async function lancerImport() {
     const { data, error } = await sb.functions.invoke('recette', { body: { creer: body } });
     if (sheetKind !== 'attente') { nettoyerSources(chemins); return; }
     if (error || !data || data.error || data.ia === false) throw new Error(erreurIa(error, data));
-    const r = { ...data.recette, consignes: body.consignes || null };
+    const cadre = data.recette.photo || null;
+    const r = { ...data.recette, consignes: body.consignes || null }; delete r.photo;
     const sauver = async nv => {
       const row = { ...nettoie(nv), foyer_id: foyer.id, source_fichier: chemins.join('\n') || null };
       if (!row.source && imp.mode === 'lien') row.source = imp.url.trim();
@@ -625,7 +757,7 @@ async function lancerImport() {
       try {
         let photo = null;
         if (data.image) photo = await savePhoto(await dataUrlToBlob(data.image));
-        else if (imp.mode === 'fichier' && nv._photo) photo = await savePhoto(imp.files.find(x => !x.pdf).f);
+        else if (imp.mode === 'fichier' && cadre) { const f = imp.files[(cadre.document || 1) - 1]; const b = f && await recadrer(f.f, cadre); if (b) photo = await savePhoto(b); }
         if (photo) { const u = await sb.from('rec_recettes').update({ photo }).eq('id', rec.id).select().single(); if (!u.error) rec = u.data; }
       } catch (e) { console.warn(e); }
       maj(rec);
@@ -633,7 +765,7 @@ async function lancerImport() {
       setView('livre'); openRecette(rec.id); toast('Recette ajoutée au livre');
     };
     const extra = data.image ? `<p class="rdesc" style="font-size:14px;margin-top:14px">La photo de la page web sera reprise comme illustration.</p>`
-      : imp.mode === 'fichier' && imp.files.some(x => !x.pdf) ? `<label style="display:flex;gap:8px;align-items:center;margin-top:14px;font-size:15px"><input type="checkbox" id="aPhoto" style="width:20px;height:20px;accent-color:var(--acc)"> Utiliser la première photo comme illustration (si c'est une photo du plat)</label>` : '';
+      : cadre ? `<p class="rdesc" style="font-size:14px;margin-top:14px">La photo du plat a été repérée dans le document et sera reprise comme illustration.</p>` : '';
     apercu(r, { titre: 'Recette proposée', retour: () => { nettoyerSources(chemins); closeSheet(); }, boutons: [['Enregistrer dans le livre', sauver]], extra });
   } catch (e) {
     nettoyerSources(chemins);

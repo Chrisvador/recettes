@@ -71,6 +71,19 @@ const TOOL = {
       },
       conseils: { ...str, description: "Astuces, variantes, conservation" },
       source: { ...str, description: "Livre, site ou auteur d'origine s'il est connu" },
+      photo: {
+        type: ["object", "null"],
+        description: "Seulement si les documents fournis contiennent une vraie photo du plat (pas une photo de texte ou de page) : où elle se trouve, sinon null",
+        properties: {
+          document: { type: "integer", description: "Numéro du document dans l'ordre fourni, à partir de 1" },
+          page: { type: "integer", description: "Page du document (1 pour une image)" },
+          x: { type: "number", description: "Bord gauche de la photo, en fraction de la largeur de la page (0 à 1)" },
+          y: { type: "number", description: "Bord haut, en fraction de la hauteur de la page (0 à 1)" },
+          largeur: { type: "number", description: "Largeur en fraction de la largeur de la page" },
+          hauteur: { type: "number", description: "Hauteur en fraction de la hauteur de la page" },
+        },
+        required: ["document", "page", "x", "y", "largeur", "hauteur"],
+      },
     },
     required: ["titre", "categorie", "portions", "ingredients", "etapes"],
   },
@@ -111,7 +124,7 @@ Deno.serve(async (req) => {
       const consignes = String(body.modifier.consignes || "").slice(0, 4000).trim();
       if (!consignes) return json({ error: "Indiquez ce qu'il faut changer" }, 400);
       const r = { ...body.modifier.recette };
-      for (const k of ["id", "foyer_id", "photo", "source_fichier", "created_by", "created_at", "updated_at", "favori", "accords"]) delete r[k];
+      for (const k of ["photo_cadre", "id", "foyer_id", "photo", "source_fichier", "created_by", "created_at", "updated_at", "favori", "accords"]) delete r[k];
       const prompt = `Voici une recette de mon livre de recettes (JSON) :\n${JSON.stringify(r)}\n\nFais-la évoluer selon ces consignes :\n"""${consignes}"""\n\nRends la recette complète mise à jour (pas seulement les changements). Garde tout ce que les consignes ne touchent pas.\n${REGLES}`;
       const out = await claudeOutil(key, model, [{ type: "text", text: prompt }]);
       return json(out.error ? out : { ia: true, recette: out });
@@ -154,7 +167,7 @@ Deno.serve(async (req) => {
 
     if (!content.length && !page && !texte && !consignes) return json({ error: "Rien à analyser" }, 400);
     let prompt = "";
-    if (content.length) prompt += "Les documents ci-dessus (photos ou PDF) contiennent une recette, éventuellement manuscrite ou sur plusieurs pages : lis-la entièrement et retranscris-la.\n\n";
+    if (content.length) prompt += "Les documents ci-dessus (photos ou PDF) contiennent une recette, éventuellement manuscrite ou sur plusieurs pages : lis-la entièrement et retranscris-la. S'ils contiennent une photo du plat, indique son cadre précis dans « photo ».\n\n";
     if (page) prompt += `Voici le contenu de la page web ${c.url} :\n"""${page}"""\n\nExtrais-en la recette.\n\n`;
     if (texte) prompt += `${content.length || page ? "Texte complémentaire" : "Recette ou idée de recette fournie par le cuisinier"} :\n"""${texte}"""\n\n${content.length || page ? "" : "S'il s'agit d'une idée et non d'une recette complète, crée une recette complète et éprouvée.\n\n"}`;
     if (consignes) prompt += `Consignes du cuisinier (prioritaires) :\n"""${consignes}"""\n\n`;
