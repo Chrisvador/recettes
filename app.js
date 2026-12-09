@@ -241,13 +241,13 @@ function openSheet(title, body, { back = null, actions = '', kind = 'form' } = {
   if (back) $('shBack').onclick = back;
   s.onclick = e => { if (e.target === s) closeSheet(); };
 }
-function closeSheet() { sheetKind = null; $('sheet').hidden = true; $('sheet').innerHTML = ''; document.body.style.overflow = ''; openId = null; if (/^#r\//.test(location.hash)) history.replaceState(null, '', location.pathname); }
+function closeSheet() { accordsVus = {}; sheetKind = null; $('sheet').hidden = true; $('sheet').innerHTML = ''; document.body.style.overflow = ''; openId = null; if (/^#r\//.test(location.hash)) history.replaceState(null, '', location.pathname); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('viewer').hidden) closeViewer(); else if (!$('cook').hidden) closeCook(); else if (!$('sheet').hidden) closeSheet(); } });
 function viewer(src) { const v = $('viewer'); v.innerHTML = `<img src="${esc(src)}" alt=""><div class="vbar"><button class="btn" id="vClose">Fermer</button></div>`; v.hidden = false; $('vClose').onclick = closeViewer; }
 function closeViewer() { $('viewer').hidden = true; $('viewer').innerHTML = ''; }
 
 /* ---------- fiche recette ---------- */
-let portions = {}, coches = {};
+let portions = {}, coches = {}, accordsVus = {};
 function corpsRecette(r, { apercu = false } = {}) {
   const k = (portions[r.id || 'apercu'] || r.portions) / r.portions;
   const ck = coches[r.id || 'apercu'] || (coches[r.id || 'apercu'] = new Set());
@@ -293,7 +293,7 @@ function corpsRecette(r, { apercu = false } = {}) {
       <div><h4>Préparation</h4><ol class="steps">${(r.etapes || []).map((e, n) => `<li><b>${esc(e.titre)}</b><p>${esc(e.texte)}</p>${e.minutes && !apercu ? `<button class="btn sm" data-t="${n}">⏱ ${duree(e.minutes)}</button>` : ''}</li>`).join('')}</ol></div>
     </div>
     ${r.conseils ? `<h4>Conseils</h4><div class="note">${esc(r.conseils)}</div>` : ''}
-    ${!apercu && r.accords ? accordsHtml(r.accords) : ''}
+    ${!apercu && accordsVus[r.id] ? accordsHtml(accordsVus[r.id]) : ''}
     ${!apercu ? `<h4><span class="grow">Réalisations</span></h4>
       ${real.length ? `<ul class="real">${real.map(x => `<li><button class="iconbtn x" data-rl="${x.id}" aria-label="Modifier">${I_EDIT}</button><span class="d">${fmtDate(x.date)}</span>${x.note ? stars(x.note) : ''}${x.portions ? ` · ${x.portions} pers.` : ''}${membre(x.created_by) ? ` · ${esc(membre(x.created_by))}` : ''}${x.avis ? `<p>${esc(x.avis)}</p>` : ''}</li>`).join('')}</ul>` : '<p class="rdesc">Pas encore réalisée.</p>'}` : ''}
     ${src || r.consignes ? `<h4>Origine</h4>${src ? `<div class="note"><b>Source</b>${srcHtml}</div>` : ''}${r.consignes ? `<div class="note"><b>Consignes données</b>${esc(r.consignes)}</div>` : ''}` : ''}
@@ -308,7 +308,7 @@ function accordsHtml(a) {
     ${!v.length ? '<p class="rdesc">Aucune bouteille de la cave ne convient vraiment.</p>' : ''}
     ${a.a_acheter ? `<div class="hint"><b>À acheter :</b> ${esc(a.a_acheter)}</div>` : ''}
     ${a.conseil ? `<div class="note">${esc(a.conseil)}</div>` : ''}
-    <p class="rdesc" style="font-size:13px;margin:0">Proposé le ${fmtDate(a.date)} d'après la cave de ce jour.</p></div>`;
+    <p class="rdesc" style="font-size:13px;margin:0">D'après la cave du moment — ces propositions disparaissent à la fermeture de la recette.</p></div>`;
 }
 function bindCorps(r, apercu, rerender) {
   const key = r.id || 'apercu';
@@ -569,8 +569,7 @@ async function accords(r) {
     const lib = v => [v.domaine, v.nom, v.appellation, v.millesime].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' · ');
     const acc = { date: today(), a_acheter: data.a_acheter || null, conseil: data.conseil || null,
       suggestions: (data.suggestions || []).map(s => { const v = vins.find(x => x.id === s.id) || {}; return { ...s, libelle: lib(v), couleur: v.couleur, quantite: v.quantite }; }) };
-    const u = await sb.from('rec_recettes').update({ accords: acc }).eq('id', r.id).select().single(); if (u.error) throw u.error;
-    maj(u.data); openRecette(r.id);
+    accordsVus = { [r.id]: acc }; openRecette(r.id);
     setTimeout(() => { const h = [...document.querySelectorAll('#sheet h4')].find(x => /Accords/.test(x.textContent)); if (h) h.scrollIntoView({ behavior: 'smooth' }); }, 50);
   } catch (e) { if (sheetKind === 'attente') openRecette(r.id); fail(e); }
 }
