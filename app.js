@@ -244,6 +244,31 @@ function openSheet(title, body, { back = null, actions = '', kind = 'form' } = {
 function closeSheet() { accordsVus = {}; sheetKind = null; $('sheet').hidden = true; $('sheet').innerHTML = ''; document.body.style.overflow = ''; openId = null; if (/^#r\//.test(location.hash)) history.replaceState(null, '', location.pathname); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('viewer').hidden) closeViewer(); else if (!$('cook').hidden) closeCook(); else if (!$('sheet').hidden) closeSheet(); } });
 function viewer(src) { const v = $('viewer'); v.innerHTML = `<img src="${esc(src)}" alt=""><div class="vbar"><button class="btn" id="vClose">Fermer</button></div>`; v.hidden = false; $('vClose').onclick = closeViewer; }
+// Affiche les documents d'origine dans l'app : photos telles quelles, PDF rendus page par page
+async function voirDocuments(paths) {
+  const v = $('viewer');
+  v.innerHTML = `<div id="vDocs" style="flex:1;overflow:auto;display:grid;gap:12px;align-content:start;padding:12px;justify-items:center"><div class="spin" style="margin:40px auto"></div></div><div class="vbar"><button class="btn" id="vClose">Fermer</button></div>`;
+  v.hidden = false; $('vClose').onclick = closeViewer;
+  try {
+    const box = $('vDocs'); let html = '';
+    for (const p of paths) {
+      const { data, error } = await sb.storage.from(BUCKET).download(p); if (error) throw error;
+      if ($('viewer').hidden) return;
+      if (/\.pdf$/i.test(p)) {
+        const lib = await pdfjs(), doc = await lib.getDocument({ data: new Uint8Array(await data.arrayBuffer()) }).promise;
+        for (let i = 1; i <= Math.min(doc.numPages, 20); i++) {
+          const pg = await doc.getPage(i), v0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: Math.min(3, 1600 / v0.width) });
+          const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+          const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+          await pg.render({ canvasContext: ctx, viewport: vp }).promise;
+          html += `<img src="${c.toDataURL('image/jpeg', .85)}" alt="Page ${i}" style="flex:none;width:100%;max-width:900px;height:auto;border-radius:6px">`;
+        }
+        doc.destroy();
+      } else html += `<img src="${URL.createObjectURL(data)}" alt="" style="flex:none;width:100%;max-width:900px;height:auto;border-radius:6px">`;
+    }
+    box.innerHTML = html;
+  } catch (e) { closeViewer(); fail(e); }
+}
 function closeViewer() { $('viewer').hidden = true; $('viewer').innerHTML = ''; }
 
 /* ---------- fiche recette ---------- */
@@ -346,17 +371,19 @@ function openRecette(id, keepScroll = false) {
   $('rDone').onclick = () => realForm(r, null);
   $('rEvol').onclick = () => evolForm(r);
   $('rAcc').onclick = () => accords(r);
-  $('rDel').onclick = async () => {
-    if (!confirm(`Supprimer « ${r.titre} » et ses réalisations ? C'est définitif.`)) return;
-    const { error } = await sb.from('rec_recettes').delete().eq('id', r.id); if (error) return fail(error);
-    removePhoto(r.photo); if (r.source_fichier) sb.storage.from(BUCKET).remove(r.source_fichier.split('\n')).catch(() => {});
-    R = R.filter(x => x.id !== r.id); RL = RL.filter(x => x.recette_id !== r.id); saveCache(); closeSheet(); render(); toast('Recette supprimée');
+  $('rDel').onclick = () => {
+    const n = realisations(r.id).length;
+    openSheet('Supprimer la recette', `<p style="margin-top:0">Supprimer définitivement « <b>${esc(r.titre)}</b> »${n ? ` et ses ${plur(n, 'réalisation')}` : ''} ? Cette action ne peut pas être annulée.</p>
+      <div class="foot"><button class="btn" id="dNo">Annuler</button><button class="btn pri" id="dYes" style="background:var(--red);border-color:var(--red)">Supprimer</button></div>`, { back: () => openRecette(r.id) });
+    $('dNo').onclick = () => openRecette(r.id);
+    $('dYes').onclick = async () => {
+      $('dYes').disabled = true;
+      const { error } = await sb.from('rec_recettes').delete().eq('id', r.id); if (error) { $('dYes').disabled = false; return fail(error); }
+      removePhoto(r.photo); if (r.source_fichier) sb.storage.from(BUCKET).remove(r.source_fichier.split('\n')).catch(() => {});
+      R = R.filter(x => x.id !== r.id); RL = RL.filter(x => x.recette_id !== r.id); saveCache(); closeSheet(); render(); toast('Recette supprimée');
+    };
   };
-  if ($('rSrc')) $('rSrc').onclick = async () => {
-    const paths = r.source_fichier.split('\n');
-    const { data, error } = await sb.storage.from(BUCKET).createSignedUrls(paths, 3600); if (error) return fail(error);
-    if (paths.length === 1 && /\.(jpe?g|png|webp)$/i.test(paths[0])) viewer(data[0].signedUrl); else data.forEach(d => window.open(d.signedUrl, '_blank'));
-  };
+  if ($('rSrc')) $('rSrc').onclick = () => voirDocuments(r.source_fichier.split('\n'));
   document.querySelectorAll('[data-rl]').forEach(b => b.onclick = () => realForm(r, RL.find(x => x.id === b.dataset.rl)));
 }
 const maj = row => { R = R.some(x => x.id === row.id) ? R.map(x => x.id === row.id ? row : x) : [row, ...R]; saveCache(); render(); };
