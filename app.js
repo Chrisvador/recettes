@@ -37,6 +37,8 @@ const I_CAM = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="current
 /* ---------- état ---------- */
 let me = null, foyer = null, membres = [];
 let R = [], RL = [];   // recettes, réalisations
+let MAG = [], CO = [], IM = {};   // magasins, articles de la liste de courses, magasin habituel par ingrédient
+let selMode = false, sel = new Set(), magFiltre = lsg('rc-magf', 'tous');
 let view = 'livre', cat = lsg('rc-cat', 'tous'), tri = lsg('rc-tri', 'recent'), recherche = '', openId = null;
 const CACHE = 'rc-cache';
 let iaDispo = lsg('rc-ia', true);
@@ -136,15 +138,19 @@ function fmtIng(i, k = 1) {
 }
 
 /* ---------- données ---------- */
-function saveCache() { lss(CACHE, { uid: me && me.id, foyer, membres, R, RL }); }
+function saveCache() { lss(CACHE, { uid: me && me.id, foyer, membres, R, RL, MAG, CO, IM }); }
 async function load() {
   const r = await Promise.all([
     sb.from('rec_recettes').select('*').order('created_at', { ascending: false }),
     sb.from('rec_realisations').select('*').order('date', { ascending: false }).order('created_at', { ascending: false }),
-    sb.from('foyer_membres').select('*')]);
+    sb.from('foyer_membres').select('*'),
+    sb.from('rec_magasins').select('*').order('ordre').order('created_at'),
+    sb.from('rec_courses').select('*').order('created_at'),
+    sb.from('rec_ingredient_magasin').select('cle,magasin_id')]);
   const err = r.find(x => x.error);
   if (err) { console.warn(err.error); if (!R.length) toast('Chargement impossible : ' + err.error.message); return; }
-  [R, RL, membres] = r.map(x => x.data);
+  let im; [R, RL, membres, MAG, CO, im] = r.map(x => x.data);
+  IM = Object.fromEntries(im.map(x => [x.cle, x.magasin_id]));
   saveCache();
   await signAll(R.map(x => thumb(x.photo)));
   render();
@@ -160,15 +166,18 @@ const stars = n => n ? `<span class="stars" aria-label="${n} sur 5">${'★'.repe
 function setView(v) {
   view = v;
   document.querySelectorAll('.nav button').forEach(b => b.setAttribute('aria-current', b.dataset.v === v ? 'page' : 'false'));
-  $('vLivre').hidden = v !== 'livre'; $('vImport').hidden = v !== 'import'; $('vCarnet').hidden = v !== 'carnet';
-  $('title').textContent = { livre: 'Mes recettes', import: 'Nouvelle recette', carnet: 'Carnet' }[v];
-  $('addBtn').hidden = v !== 'livre';
+  $('vLivre').hidden = v !== 'livre'; $('vImport').hidden = v !== 'import'; $('vCarnet').hidden = v !== 'carnet'; $('vCourses').hidden = v !== 'courses';
+  if (v !== 'livre') { selMode = false; sel.clear(); }
+  $('title').textContent = { livre: 'Mes recettes', import: 'Nouvelle recette', carnet: 'Carnet', courses: 'Courses' }[v];
   render(); window.scrollTo(0, 0);
 }
 function render() {
   if (!foyer) return;
   $('sub').textContent = foyer.nom;
-  if (view === 'livre') renderLivre(); else if (view === 'import') renderImport(); else renderCarnet();
+  if (view === 'livre') renderLivre(); else if (view === 'import') renderImport(); else if (view === 'courses') renderCourses(); else renderCarnet();
+  $('addBtn').hidden = view !== 'livre' || selMode;
+  const nc = CO.filter(x => !x.coche).length, bd = $('coBadge'); if (bd) { bd.textContent = nc; bd.hidden = !nc; }
+  paintSelBar();
 }
 
 function renderLivre() {
@@ -189,6 +198,7 @@ function renderLivre() {
   el.innerHTML = `
     <div class="tools">
       <input class="search" id="q" type="search" placeholder="Rechercher un plat, un ingrédient…" value="${esc(recherche)}" aria-label="Rechercher">
+      <button class="btn ${selMode ? 'pri' : ''}" id="selBtn" aria-pressed="${selMode}">${selMode ? 'Terminer' : '🛒 Courses'}</button>
       <select id="tri" aria-label="Trier">
         ${[['recent', 'Plus récentes'], ['nom', 'Nom'], ['fait', 'Dernière réalisation'], ['note', 'Mieux notées'], ['temps', 'Plus rapides']].map(([k, l]) => `<option value="${k}"${tri === k ? ' selected' : ''}>${l}</option>`).join('')}
       </select>
@@ -200,13 +210,18 @@ function renderLivre() {
   $('q').oninput = e => { recherche = e.target.value; const p = e.target.selectionStart; renderLivre(); const n = $('q'); n.focus(); n.setSelectionRange(p, p); };
   $('tri').onchange = e => { tri = e.target.value; lss('rc-tri', tri); renderLivre(); };
   el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { cat = b.dataset.c; lss('rc-cat', cat); renderLivre(); });
-  el.querySelectorAll('[data-id]').forEach(b => b.onclick = () => openRecette(b.dataset.id));
+  el.querySelectorAll('[data-id]').forEach(b => b.onclick = () => {
+    if (!selMode) return openRecette(b.dataset.id);
+    const id = b.dataset.id; sel.has(id) ? sel.delete(id) : sel.add(id);
+    b.classList.toggle('sel', sel.has(id)); paintSelBar();
+  });
+  $('selBtn').onclick = () => { selMode = !selMode; sel.clear(); render(); };
   if ($('goImp')) $('goImp').onclick = () => setView('import');
 }
 const tot = r => (r.temps_prep || 0) + (r.temps_cuisson || 0) + (r.temps_repos || 0);
 function card(r) {
   const m = moyenne(r.id), t = (r.temps_prep || 0) + (r.temps_cuisson || 0);
-  return `<button class="card" data-id="${r.id}">
+  return `<button class="card${selMode && sel.has(r.id) ? ' sel' : ''}" data-id="${r.id}">${selMode ? '<span class="selmark" aria-hidden="true">✓</span>' : ''}
     <div class="ph">${r.photo ? `<img src="${esc(url(thumb(r.photo)))}" alt="" loading="lazy">` : I_DISH}
       ${r.bge ? '<span class="badge-egg">Big Green Egg</span>' : ''}${r.favori ? '<span class="fav" aria-label="Favori">♥</span>' : ''}</div>
     <div class="bd"><h3>${esc(r.titre)}</h3>
@@ -227,6 +242,226 @@ function renderCarnet() {
   }
   el.innerHTML = html + '</div>';
   el.querySelectorAll('[data-id]').forEach(b => b.onclick = () => openRecette(b.dataset.id));
+}
+
+/* ---------- liste de courses ---------- */
+const UF = { g: ['g', 1], gr: ['g', 1], kg: ['g', 1000], mg: ['g', .001], ml: ['ml', 1], cl: ['ml', 10], dl: ['ml', 100], l: ['ml', 1000], litre: ['ml', 1000], litres: ['ml', 1000] };
+const cleIng = nom => norm(String(nom || '').replace(/\(.*?\)/g, ' ')).replace(/[’']/g, "'").replace(/^(de |d'|du |des |la |le |les |l')/, '')
+  .split(/\s+/).filter(Boolean).map(w => w.length > 3 ? w.replace(/(s|x)$/, '') : w).join(' ').trim();
+const famille = u => { const k = norm(u || '').replace(/\.$/, ''); return UF[k] ? UF[k][0] : (k.replace(/s$/, '') || 'piece'); };
+const enBase = (q, u) => { const k = norm(u || '').replace(/\.$/, ''); return q == null ? null : UF[k] ? q * UF[k][1] : q; };
+function joli(qBase, fam, uOrig) {
+  if (qBase == null) return { quantite: null, unite: fam === 'piece' ? null : uOrig || null };
+  if (fam === 'g') return qBase >= 1000 ? { quantite: Math.round(qBase / 10) / 100, unite: 'kg' } : { quantite: Math.round(qBase * 10) / 10, unite: 'g' };
+  if (fam === 'ml') return qBase >= 1000 ? { quantite: Math.round(qBase / 10) / 100, unite: 'l' } : { quantite: Math.round(qBase), unite: 'ml' };
+  // pièces entières arrondies au-dessus (11,25 gousses → 12), demi-pièces conservées sous 1
+  if (fam === 'piece') return { quantite: qBase >= 1 ? Math.ceil(qBase - .01) : Math.ceil(qBase * 4) / 4, unite: null };
+  return { quantite: Math.round(qBase * 100) / 100, unite: uOrig || null };
+}
+const cleArticle = x => cleIng(x.nom) + '|' + famille(x.unite);
+const magNom = id => (MAG.find(m => m.id === id) || {}).nom || '';
+const sourcesTxt = x => (x.sources || []).map(s => s.titre + (s.portions ? ` (${s.portions} p.)` : '')).join(' · ');
+
+// Ajoute les ingrédients de recettes à la liste, en regroupant avec les articles non cochés identiques
+async function ajouterAuxCourses(choix) {
+  const lignes = {};
+  for (const { r, p } of choix) {
+    const k = p / (r.portions || p || 1);
+    for (const i of r.ingredients || []) {
+      const fam = famille(i.unite), cle = cleIng(i.nom) + '|' + fam;
+      const q = i.quantite != null ? enBase(i.quantite * k, i.unite) : null;
+      const l = lignes[cle] || (lignes[cle] = { nom: i.nom, fam, uOrig: i.unite, q: null, aQ: false, sources: [] });
+      if (q != null) { l.q = (l.q || 0) + q; l.aQ = true; }
+      if (!l.sources.some(s => s.id === r.id)) l.sources.push({ id: r.id, titre: r.titre, portions: p });
+    }
+  }
+  const ins = [], upd = [];
+  for (const [cle, l] of Object.entries(lignes)) {
+    const ex = CO.find(x => !x.coche && cleArticle(x) === cle);
+    if (ex) {
+      const qb = l.aQ || ex.quantite != null ? (enBase(ex.quantite, ex.unite) || 0) + (l.q || 0) : null;
+      const j = joli(qb, l.fam, ex.unite || l.uOrig);
+      const src = [...(ex.sources || [])]; l.sources.forEach(s => { const o = src.find(z => z.id === s.id); if (o) o.portions = (o.portions || 0) + s.portions; else src.push(s); });
+      upd.push({ id: ex.id, ...j, sources: src });
+    } else {
+      ins.push({ foyer_id: foyer.id, nom: l.nom, ...joli(l.aQ ? l.q : null, l.fam, l.uOrig), magasin_id: IM[cleIng(l.nom)] || null, sources: l.sources });
+    }
+  }
+  for (const u of upd) { const { id, ...rest } = u; const res = await sb.from('rec_courses').update(rest).eq('id', id).select().single(); if (res.error) throw res.error; CO = CO.map(x => x.id === id ? res.data : x); }
+  if (ins.length) { const res = await sb.from('rec_courses').insert(ins).select(); if (res.error) throw res.error; CO = [...CO, ...res.data]; }
+  saveCache(); render();
+  return ins.length + upd.length;
+}
+
+function paintSelBar() {
+  let b = $('selBar');
+  if (!(view === 'livre' && selMode)) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement('div'); b.id = 'selBar'; b.className = 'selbar'; document.body.appendChild(b); }
+  b.innerHTML = `<span>${sel.size ? plur(sel.size, 'recette sélectionnée', 'recettes sélectionnées') : 'Touche des recettes'}</span><button class="btn pri" id="selGo" ${sel.size ? '' : 'disabled'}>Ajouter aux courses</button>`;
+  $('selGo').onclick = choisirPortions;
+}
+function choisirPortions() {
+  const choix = [...sel].map(id => recette(id)).filter(Boolean).map(r => ({ r, p: r.portions }));
+  const paint = () => {
+    openSheet('Ajouter aux courses', `<p class="rdesc" style="margin-top:0">Choisis le nombre de personnes pour chaque recette : les quantités identiques seront additionnées.</p>
+      <div class="list">${choix.map((c, n) => `<div class="item" style="cursor:default;grid-template-columns:1fr auto"><div><div class="t">${esc(c.r.titre)}</div><div class="s">${plur((c.r.ingredients || []).length, 'ingrédient')}</div></div>
+        <div class="por" style="margin:0"><button data-m="${n}" aria-label="Moins">−</button><b style="min-width:70px">${c.p} pers.</b><button data-p="${n}" aria-label="Plus">+</button></div></div>`).join('')}</div>
+      <div class="foot" style="margin-top:14px"><button class="btn pri" id="cGo">Ajouter à la liste</button></div>`);
+    document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { const c = choix[+b.dataset.m]; c.p = Math.max(1, c.p - 1); paint(); });
+    document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { const c = choix[+b.dataset.p]; c.p = Math.min(60, c.p + 1); paint(); });
+    $('cGo').onclick = async () => {
+      $('cGo').disabled = true;
+      try { const n = await ajouterAuxCourses(choix); selMode = false; sel.clear(); closeSheet(); setView('courses'); toast(`${plur(n, 'article ajouté', 'articles ajoutés')} à la liste`); }
+      catch (e) { $('cGo').disabled = false; fail(e); }
+    };
+  };
+  paint();
+}
+
+function renderCourses() {
+  const el = $('vCourses');
+  const groupes = [...MAG.map(m => ({ id: m.id, nom: m.nom })), { id: null, nom: 'Sans magasin' }];
+  const nb = id => CO.filter(x => !x.coche && (x.magasin_id || null) === id).length;
+  if (magFiltre !== 'tous' && magFiltre !== 'sans' && !MAG.some(m => m.id === magFiltre)) magFiltre = 'tous';
+  const visibles = g => magFiltre === 'tous' || (magFiltre === 'sans' ? g.id === null : g.id === magFiltre);
+  const ligne = x => {
+    const q = x.quantite != null ? fmtNum(Number(x.quantite), x.unite) + (x.unite ? ' ' + x.unite : '') : (x.unite || '');
+    return `<div class="co${x.coche ? ' done' : ''}" data-co="${x.id}">
+      <button class="cbox" data-ck="${x.id}" aria-label="${x.coche ? 'Décocher' : 'Cocher'} ${esc(x.nom)}">${x.coche ? '✓' : ''}</button>
+      <div class="cbody"><div><b>${esc(q)}</b> ${esc(x.nom)}</div>${x.note || x.sources?.length ? `<small>${esc([x.note, sourcesTxt(x)].filter(Boolean).join(' — '))}</small>` : ''}</div>
+      <span class="chev" aria-hidden="true">›</span></div>`;
+  };
+  let corps = '';
+  for (const g of groupes.filter(visibles)) {
+    const items = CO.filter(x => (x.magasin_id || null) === g.id).sort((a, b) => a.coche - b.coche || a.nom.localeCompare(b.nom, 'fr'));
+    if (!items.length) continue;
+    corps += `<h3 class="group">${esc(g.nom)} <small>${nb(g.id) ? plur(nb(g.id), 'article') : 'tout est pris'}</small></h3><div class="colist">${items.map(ligne).join('')}</div>`;
+  }
+  const coches = CO.filter(x => x.coche).length;
+  el.innerHTML = `
+    <form class="addco" id="coAdd"><input id="coTxt" placeholder="Ajouter un article (ex. 2 kg pommes de terre)" autocomplete="off" aria-label="Ajouter un article">
+      <select id="coMag" aria-label="Magasin"><option value="">Magasin…</option>${MAG.map(m => `<option value="${m.id}"${magFiltre === m.id ? ' selected' : ''}>${esc(m.nom)}</option>`).join('')}</select>
+      <button class="btn pri" type="submit" aria-label="Ajouter l'article">+</button></form>
+    <div class="chips" role="group" aria-label="Magasin">
+      ${[['tous', 'Tous', CO.filter(x => !x.coche).length], ...MAG.map(m => [m.id, m.nom, nb(m.id)]), ['sans', 'Sans magasin', nb(null)]].map(([k, l, n]) => `<button class="chip" data-mf="${k}" aria-pressed="${magFiltre === k}">${esc(l)} <small>${n}</small></button>`).join('')}
+      <button class="chip" id="magGer">⚙︎ Magasins</button></div>
+    ${CO.length ? corps || '<div class="empty">Rien pour ce magasin.</div>' : `<div class="empty"><p>La liste de courses est vide.</p><p>Dans Recettes, touche « 🛒 Courses », sélectionne des recettes, puis « Ajouter aux courses ». Tu peux aussi ajouter un article ci-dessus.</p></div>`}
+    ${CO.length ? `<div class="foot" style="margin-top:18px"><button class="btn" id="coShare">${I_SHARE}Partager</button>${coches ? `<button class="btn" id="coClean">Retirer les cochés (${coches})</button>` : ''}<button class="btn danger" id="coVider">Vider</button></div>` : ''}`;
+  el.querySelectorAll('[data-mf]').forEach(b => b.onclick = () => { magFiltre = b.dataset.mf; lss('rc-magf', magFiltre); renderCourses(); });
+  $('magGer').onclick = gererMagasins;
+  $('coAdd').onsubmit = async e => {
+    e.preventDefault(); const t = $('coTxt').value.trim(); if (!t) return;
+    const i = texteVersIng(t)[0]; if (!i) return;
+    const mag = $('coMag').value || IM[cleIng(i.nom)] || null;
+    const res = await sb.from('rec_courses').insert({ foyer_id: foyer.id, nom: i.nom, quantite: i.quantite, unite: i.unite, note: i.note, magasin_id: mag }).select().single();
+    if (res.error) return fail(res.error);
+    CO = [...CO, res.data]; if ($('coMag').value) retenirMagasin(i.nom, $('coMag').value);
+    saveCache(); render(); $('coTxt').focus();
+  };
+  el.querySelectorAll('[data-ck]').forEach(b => b.onclick = async e => {
+    e.stopPropagation(); const x = CO.find(y => y.id === b.dataset.ck); const v = !x.coche;
+    CO = CO.map(y => y.id === x.id ? { ...y, coche: v } : y); render();
+    const { error } = await sb.from('rec_courses').update({ coche: v }).eq('id', x.id); if (error) fail(error);
+    saveCache();
+  });
+  el.querySelectorAll('[data-co]').forEach(d => d.onclick = () => editerArticle(CO.find(y => y.id === d.dataset.co)));
+  if ($('coShare')) $('coShare').onclick = partagerCourses;
+  if ($('coClean')) $('coClean').onclick = async () => {
+    const ids = CO.filter(x => x.coche).map(x => x.id);
+    const { error } = await sb.from('rec_courses').delete().in('id', ids); if (error) return fail(error);
+    CO = CO.filter(x => !x.coche); saveCache(); render(); toast('Articles cochés retirés');
+  };
+  if ($('coVider')) $('coVider').onclick = () => {
+    openSheet('Vider la liste', `<p style="margin-top:0">Supprimer les ${plur(CO.length, 'article')} de la liste de courses ?</p><div class="foot"><button class="btn" id="vNo">Annuler</button><button class="btn pri" id="vYes" style="background:var(--red);border-color:var(--red)">Vider</button></div>`);
+    $('vNo').onclick = closeSheet;
+    $('vYes').onclick = async () => { const { error } = await sb.from('rec_courses').delete().eq('foyer_id', foyer.id); if (error) return fail(error); CO = []; saveCache(); closeSheet(); render(); };
+  };
+}
+async function retenirMagasin(nom, magId) {
+  const cle = cleIng(nom); if (!cle) return;
+  if (magId) { IM[cle] = magId; await sb.from('rec_ingredient_magasin').upsert({ foyer_id: foyer.id, cle, magasin_id: magId }); }
+  else { delete IM[cle]; await sb.from('rec_ingredient_magasin').delete().eq('foyer_id', foyer.id).eq('cle', cle); }
+}
+const pas = (q, u) => { const f = famille(u); if (f === 'g' || f === 'ml') { const b = enBase(q || 0, u); const s = b >= 1000 ? 250 : b >= 200 ? 50 : 10; return s / (enBase(1, u) || 1); } return q != null && q < 1 ? .25 : 1; };
+function editerArticle(x) {
+  let q = x.quantite != null ? Number(x.quantite) : null;
+  openSheet('Article', `<form class="f" id="fA">
+    <label class="field"><span>Article</span><input id="aN" value="${esc(x.nom)}" required></label>
+    <div class="field"><span>Quantité</span>
+      <div style="display:flex;gap:8px;align-items:center"><div class="por" style="margin:0"><button type="button" id="qM" aria-label="Moins">−</button>
+        <input id="aQ" inputmode="decimal" value="${q != null ? String(q).replace('.', ',') : ''}" style="width:90px;text-align:center;border:0;background:transparent;font-weight:700;font-size:17px" aria-label="Quantité">
+        <button type="button" id="qP" aria-label="Plus">+</button></div>
+        <input id="aU" value="${esc(x.unite)}" placeholder="unité" style="width:110px;border:1px solid var(--line);background:var(--paper);border-radius:10px;padding:10px 12px;min-height:44px" aria-label="Unité"></div></div>
+    <label class="field"><span>Magasin</span><select id="aM"><option value="">— Aucun —</option>${MAG.map(m => `<option value="${m.id}"${x.magasin_id === m.id ? ' selected' : ''}>${esc(m.nom)}</option>`).join('')}<option value="+">+ Nouveau magasin…</option></select>
+      <div id="aMNew" hidden style="display:flex;gap:8px;margin-top:6px"><input id="aMNom" placeholder="Nom du magasin" style="flex:1;border:1px solid var(--line);background:var(--paper);border-radius:10px;padding:10px 12px"><button type="button" class="btn sm" id="aMOk">Créer</button></div>
+      <small>Le magasin est retenu pour cet ingrédient la prochaine fois.</small></label>
+    <label class="field"><span>Note</span><input id="aNo" value="${esc(x.note)}" placeholder="Ex. bio, marque…"></label>
+    ${x.sources?.length ? `<p class="rdesc" style="font-size:14px;margin:0">Pour : ${esc(sourcesTxt(x))}</p>` : ''}
+    <div class="foot"><button type="button" class="btn danger" id="aDel">Retirer</button><span class="spacer"></span><button type="submit" class="btn pri">Enregistrer</button></div></form>`);
+  const lireQ = () => { const v = $('aQ').value.trim().replace(',', '.'); return v === '' ? null : Number(v); };
+  const ecrire = v => { $('aQ').value = v == null ? '' : String(Math.round(v * 100) / 100).replace('.', ','); };
+  $('qM').onclick = () => { const v = lireQ(); if (v == null) return; ecrire(Math.max(0, v - pas(v, $('aU').value))); };
+  $('qP').onclick = () => { const v = lireQ(); ecrire((v || 0) + pas(v, $('aU').value)); };
+  $('aM').onchange = () => { $('aMNew').hidden = $('aM').value !== '+'; if (!$('aMNew').hidden) $('aMNom').focus(); };
+  $('aMOk').onclick = async () => {
+    const nom = $('aMNom').value.trim(); if (!nom) return;
+    const m = await nouveauMagasin(nom); if (!m) return;
+    const o = document.createElement('option'); o.value = m.id; o.textContent = m.nom; $('aM').insertBefore(o, $('aM').lastElementChild); $('aM').value = m.id; $('aMNew').hidden = true;
+  };
+  $('aDel').onclick = async () => { const { error } = await sb.from('rec_courses').delete().eq('id', x.id); if (error) return fail(error); CO = CO.filter(y => y.id !== x.id); saveCache(); closeSheet(); render(); };
+  $('fA').onsubmit = async e => {
+    e.preventDefault();
+    const v = lireQ(); if (v != null && isNaN(v)) return toast('Quantité invalide');
+    const row = { nom: $('aN').value.trim(), quantite: v, unite: $('aU').value.trim() || null, magasin_id: $('aM').value && $('aM').value !== '+' ? $('aM').value : null, note: $('aNo').value.trim() || null };
+    const res = await sb.from('rec_courses').update(row).eq('id', x.id).select().single(); if (res.error) return fail(res.error);
+    if (row.magasin_id !== (x.magasin_id || null)) retenirMagasin(row.nom, row.magasin_id).catch(() => {});
+    CO = CO.map(y => y.id === x.id ? res.data : y); saveCache(); closeSheet(); render();
+  };
+}
+async function nouveauMagasin(nom) {
+  const res = await sb.from('rec_magasins').insert({ foyer_id: foyer.id, nom, ordre: MAG.length + 1 }).select().single();
+  if (res.error) { fail(res.error); return null; }
+  MAG = [...MAG, res.data]; saveCache(); return res.data;
+}
+function gererMagasins() {
+  openSheet('Magasins', `<p class="rdesc" style="margin-top:0">L'ordre des magasins est celui de la liste de courses.</p>
+    <div class="list" id="mList">${MAG.map((m, n) => `<div class="item" style="cursor:default;grid-template-columns:1fr auto">
+      <input data-mn="${m.id}" value="${esc(m.nom)}" style="border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 10px;min-height:40px;width:100%" aria-label="Nom du magasin">
+      <div style="display:flex"><button class="iconbtn" data-mu="${n}" ${n ? '' : 'disabled'} aria-label="Monter">↑</button><button class="iconbtn" data-md="${m.id}" aria-label="Supprimer">✕</button></div></div>`).join('')}</div>
+    <form class="addco" id="mAdd" style="margin-top:12px"><input id="mNom" placeholder="Nouveau magasin (ex. Grand Frais)" aria-label="Nouveau magasin"><button class="btn pri" type="submit">Ajouter</button></form>`, { back: () => { closeSheet(); render(); } });
+  $('mAdd').onsubmit = async e => { e.preventDefault(); const v = $('mNom').value.trim(); if (!v) return; if (await nouveauMagasin(v)) { gererMagasins(); render(); } };
+  document.querySelectorAll('[data-mn]').forEach(i => i.onchange = async () => {
+    const v = i.value.trim(); if (!v) return; const { error } = await sb.from('rec_magasins').update({ nom: v }).eq('id', i.dataset.mn); if (error) return fail(error);
+    MAG = MAG.map(m => m.id === i.dataset.mn ? { ...m, nom: v } : m); saveCache(); render();
+  });
+  document.querySelectorAll('[data-mu]').forEach(b => b.onclick = async () => {
+    const n = +b.dataset.mu; [MAG[n - 1], MAG[n]] = [MAG[n], MAG[n - 1]];
+    MAG = MAG.map((m, i) => ({ ...m, ordre: i + 1 }));
+    await Promise.all(MAG.map(m => sb.from('rec_magasins').update({ ordre: m.ordre }).eq('id', m.id)));
+    saveCache(); gererMagasins(); render();
+  });
+  document.querySelectorAll('[data-md]').forEach(b => b.onclick = async () => {
+    const m = MAG.find(z => z.id === b.dataset.md), n = CO.filter(x => x.magasin_id === m.id).length;
+    openSheet('Supprimer le magasin', `<p style="margin-top:0">Supprimer « ${esc(m.nom)} » ?${n ? ` Ses ${plur(n, 'article')} passeront dans « Sans magasin ».` : ''}</p><div class="foot"><button class="btn" id="mNo">Annuler</button><button class="btn pri" id="mYes" style="background:var(--red);border-color:var(--red)">Supprimer</button></div>`, { back: gererMagasins });
+    $('mNo').onclick = gererMagasins;
+    $('mYes').onclick = async () => {
+      const { error } = await sb.from('rec_magasins').delete().eq('id', m.id); if (error) return fail(error);
+      MAG = MAG.filter(z => z.id !== m.id); CO = CO.map(x => x.magasin_id === m.id ? { ...x, magasin_id: null } : x);
+      for (const k in IM) if (IM[k] === m.id) delete IM[k];
+      saveCache(); gererMagasins(); render();
+    };
+  });
+}
+async function partagerCourses() {
+  const groupes = [...MAG.map(m => ({ id: m.id, nom: m.nom })), { id: null, nom: 'Autres' }];
+  let t = 'Liste de courses\n';
+  for (const g of groupes) {
+    if (magFiltre !== 'tous' && (magFiltre === 'sans' ? g.id !== null : g.id !== magFiltre)) continue;
+    const it = CO.filter(x => !x.coche && (x.magasin_id || null) === g.id).sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+    if (!it.length) continue;
+    t += `\n${g.nom}\n` + it.map(x => `- ${x.quantite != null ? fmtNum(Number(x.quantite), x.unite) + (x.unite ? ' ' + x.unite : '') + ' ' : ''}${x.nom}${x.note ? ` (${x.note})` : ''}`).join('\n') + '\n';
+  }
+  try { if (navigator.share) await navigator.share({ title: 'Liste de courses', text: t }); else { await navigator.clipboard.writeText(t); toast('Liste copiée'); } } catch {}
 }
 
 /* ---------- panneau générique ---------- */
@@ -303,7 +538,8 @@ function corpsRecette(r, { apercu = false } = {}) {
       <button class="btn pri" id="rCook">Mode cuisine</button>
       <button class="btn" id="rDone">Je l'ai faite</button>
       <button class="btn" id="rEvol">Faire évoluer</button>
-      <button class="btn" id="rAcc">Accords avec la cave</button></div>`}
+      <button class="btn" id="rAcc">Accords avec la cave</button>
+      <button class="btn" id="rCourses">🛒 Ajouter aux courses</button></div>`}
     ${b ? `<div class="egg"><h4>Big Green Egg</h4><dl>
       <dt>Mode</dt><dd>${esc(b.mode)}${b.convegg ? ' · convEGGtor' : ' · sans convEGGtor'}</dd>
       ${b.temp_dome ? `<dt>Dôme</dt><dd>${b.temp_dome} °C</dd>` : ''}
@@ -371,6 +607,7 @@ function openRecette(id, keepScroll = false) {
   $('rDone').onclick = () => realForm(r, null);
   $('rEvol').onclick = () => evolForm(r);
   $('rAcc').onclick = () => accords(r);
+  $('rCourses').onclick = async () => { try { const n = await ajouterAuxCourses([{ r, p: portions[r.id] || r.portions }]); toast(`${plur(n, 'ingrédient ajouté', 'ingrédients ajoutés')} à la liste de courses`); } catch (e) { fail(e); } };
   $('rDel').onclick = () => {
     const n = realisations(r.id).length;
     openSheet('Supprimer la recette', `<p style="margin-top:0">Supprimer définitivement « <b>${esc(r.titre)}</b> »${n ? ` et ses ${plur(n, 'réalisation')}` : ''} ? Cette action ne peut pas être annulée.</p>
@@ -978,7 +1215,7 @@ function start(session) {
   if (me && me.id === session.user.id) return;
   me = session.user;
   const c = lsg(CACHE, null);
-  if (c && c.uid === me.id && c.foyer) { ({ foyer, membres = [], R = [], RL = [] } = c); showApp(); }
+  if (c && c.uid === me.id && c.foyer) { ({ foyer, membres = [], R = [], RL = [], MAG = [], CO = [], IM = {} } = c); showApp(); }
   enter();
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && me && foyer && sheetKind !== 'attente' && sheetKind !== 'apercu') load(); });

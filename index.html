@@ -220,6 +220,26 @@ form.f{display:grid;gap:12px}
 .auth p{color:var(--muted);margin:0 0 16px}
 .linkbtn{border:0;background:none;color:var(--acc);font-weight:700;cursor:pointer;padding:6px 0}
 
+/* courses */
+.nbadge{position:absolute;top:2px;left:calc(50% + 6px);min-width:18px;height:18px;border-radius:9px;background:var(--acc);color:var(--acc-ink);font-size:11px;line-height:18px;padding:0 5px}
+.card.sel{outline:3px solid var(--acc);outline-offset:-3px}
+.selmark{position:absolute;top:8px;right:8px;z-index:2;width:30px;height:30px;border-radius:50%;border:2px solid #fff;background:rgba(0,0,0,.35);color:transparent;display:grid;place-items:center;font-weight:700}
+.card.sel .selmark{background:var(--acc);color:#fff;border-color:var(--acc)}
+.selbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));z-index:17;background:var(--fg);color:var(--bg);border-radius:999px;padding:6px 6px 6px 18px;display:flex;gap:12px;align-items:center;box-shadow:var(--shadow);font-weight:700;max-width:calc(100% - 24px)}
+.addco{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.addco input{flex:1;min-width:180px;border:1px solid var(--line);background:var(--paper);border-radius:999px;padding:10px 16px;min-height:44px}
+.addco select{border:1px solid var(--line);background:var(--paper);border-radius:999px;padding:10px 14px;min-height:44px;max-width:160px}
+.group small{font-weight:400;text-transform:none;letter-spacing:0;margin-left:6px}
+.colist{background:var(--paper);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden}
+.co{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer}
+.co:last-child{border-bottom:0}
+.co .cbody{min-width:0;font-size:16.5px}
+.co small{display:block;color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.co.done .cbody{color:var(--muted);text-decoration:line-through}
+.cbox{width:30px;height:30px;border-radius:50%;border:2px solid var(--line);background:var(--bg);cursor:pointer;color:#fff;font-weight:700;display:grid;place-items:center;padding:0}
+.co.done .cbox{background:var(--olive);border-color:var(--olive)}
+.chev{color:var(--muted);font-size:22px}
+
 /* mode cuisine */
 .cook{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 .cook-h{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
@@ -296,6 +316,7 @@ form.f{display:grid;gap:12px}
   </header>
   <section id="vLivre"></section>
   <section id="vImport" hidden></section>
+  <section id="vCourses" hidden></section>
   <section id="vCarnet" hidden></section>
   <button class="btn pri fab" id="addBtn" type="button">
     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14"/></svg><span>Recette</span>
@@ -306,6 +327,8 @@ form.f{display:grid;gap:12px}
     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 4h7a3 3 0 013 3v13a2 2 0 00-2-2H4z"/><path d="M20 4h-6a3 3 0 00-3 3"/><path d="M20 4v14h-6"/></svg>Recettes</button>
   <button data-v="import">
     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/></svg>Importer</button>
+  <button data-v="courses" style="position:relative">
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h2l2.4 11h11L21 8H6.2"/><circle cx="9" cy="19.5" r="1.5"/><circle cx="17" cy="19.5" r="1.5"/></svg>Courses<span class="nbadge" id="coBadge" hidden></span></button>
   <button data-v="carnet">
     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Carnet</button>
 </nav>
