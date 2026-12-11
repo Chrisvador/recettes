@@ -185,7 +185,7 @@ function renderLivre() {
   const q = norm(recherche);
   const nb = k => k === 'tous' ? R.length : k === 'fav' ? R.filter(r => r.favori).length : k === 'bge' ? R.filter(r => r.bge).length : R.filter(r => r.categorie === k).length;
   let list = R.filter(r => cat === 'tous' || (cat === 'fav' ? r.favori : cat === 'bge' ? !!r.bge : r.categorie === cat));
-  if (q) list = list.filter(r => norm([r.titre, r.description, (r.tags || []).join(' '), (r.ingredients || []).map(i => i.nom).join(' '), r.source].join(' ')).includes(q));
+  if (q) list = list.filter(r => norm([r.titre, r.description, (r.tags || []).join(' '), (r.ingredients || []).map(i => i.nom).join(' '), r.source, r.notes].join(' ')).includes(q));
   const cmp = {
     recent: (a, b) => b.created_at.localeCompare(a.created_at),
     nom: (a, b) => a.titre.localeCompare(b.titre, 'fr'),
@@ -567,6 +567,8 @@ function corpsRecette(r, { apercu = false } = {}) {
       <div><h4>Préparation</h4><ol class="steps">${(r.etapes || []).map((e, n) => `<li><b>${esc(e.titre)}</b><p>${esc(e.texte)}</p>${e.minutes && !apercu ? `<button class="btn sm" data-t="${n}">⏱ ${duree(e.minutes)}</button>` : ''}</li>`).join('')}</ol></div>
     </div>
     ${r.conseils ? `<h4>Conseils</h4><div class="note">${esc(r.conseils)}</div>` : ''}
+    ${apercu ? '' : `<h4><span class="grow">Mes notes</span><small id="nSt" style="font:400 13px var(--f-body);color:var(--muted)"></small></h4>
+      <textarea id="rNotes" class="mynotes" placeholder="Tes remarques sur cette recette : astuces, variantes, ce qu'il faut changer…" aria-label="Mes notes">${esc(r.notes)}</textarea>`}
     ${!apercu && accordsVus[r.id] ? accordsHtml(accordsVus[r.id]) : ''}
     ${!apercu ? `<h4><span class="grow">Réalisations</span></h4>
       ${real.length ? `<ul class="real">${real.map(x => `<li><button class="iconbtn x" data-rl="${x.id}" aria-label="Modifier">${I_EDIT}</button><span class="d">${fmtDate(x.date)}</span>${x.note ? stars(x.note) : ''}${x.portions ? ` · ${x.portions} pers.` : ''}${membre(x.created_by) ? ` · ${esc(membre(x.created_by))}` : ''}${x.avis ? `<p>${esc(x.avis)}</p>` : ''}</li>`).join('')}</ul>` : '<p class="rdesc">Pas encore réalisée.</p>'}` : ''}
@@ -616,6 +618,20 @@ function openRecette(id, keepScroll = false) {
   $('rFav').onclick = async () => { const u = await sb.from('rec_recettes').update({ favori: !r.favori }).eq('id', r.id).select().single(); if (u.error) return fail(u.error); maj(u.data); openRecette(id, true); };
   $('rShare').onclick = () => partager(r);
   $('rEdit').onclick = () => editForm(r);
+  let nT = null;
+  const saveNotes = async () => {
+    clearTimeout(nT); const v = $('rNotes') ? $('rNotes').value.trim() || null : null;
+    if ((v || null) === (r.notes || null)) return;
+    if ($('nSt')) $('nSt').textContent = 'Enregistrement…';
+    const res = await sb.from('rec_recettes').update({ notes: v }).eq('id', r.id).select().single();
+    if (res.error) { if ($('nSt')) $('nSt').textContent = ''; return fail(res.error); }
+    r.notes = v; R = R.map(x => x.id === r.id ? res.data : x); saveCache();
+    if ($('nSt')) $('nSt').textContent = 'Enregistré';
+  };
+  $('rNotes').oninput = () => { $('nSt').textContent = ''; clearTimeout(nT); nT = setTimeout(saveNotes, 1200); };
+  $('rNotes').onblur = saveNotes;
+  const autoH = () => { const t = $('rNotes'); t.style.height = 'auto'; t.style.height = Math.max(90, t.scrollHeight + 2) + 'px'; };
+  $('rNotes').addEventListener('input', autoH); autoH();
   $('rCook').onclick = () => openCook(r);
   $('rDone').onclick = () => realForm(r, null);
   $('rEvol').onclick = () => evolForm(r);
@@ -648,6 +664,7 @@ function texteRecette(r) {
   out += '\nPréparation\n';
   (r.etapes || []).forEach((e, n) => { out += `${n + 1}. ${e.titre} — ${e.texte}\n`; });
   if (r.conseils) out += `\nConseils\n${r.conseils}\n`;
+  if (r.notes) out += `\nMes notes\n${r.notes}\n`;
   return out;
 }
 async function partager(r) {
