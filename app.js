@@ -329,7 +329,8 @@ function renderCourses() {
     return `<div class="co${x.coche ? ' done' : ''}" data-co="${x.id}">
       <button class="cbox" data-ck="${x.id}" aria-label="${x.coche ? 'Décocher' : 'Cocher'} ${esc(x.nom)}">${x.coche ? '✓' : ''}</button>
       <div class="cbody"><div><b>${esc(q)}</b> ${esc(x.nom)}</div>${x.note || x.sources?.length ? `<small>${esc([x.note, sourcesTxt(x)].filter(Boolean).join(' — '))}</small>` : ''}</div>
-      <span class="chev" aria-hidden="true">›</span></div>`;
+      <select class="cmag" data-mg="${x.id}" aria-label="Magasin de ${esc(x.nom)}"><option value="">—</option>${MAG.map(m => `<option value="${m.id}"${x.magasin_id === m.id ? ' selected' : ''}>${esc(m.nom)}</option>`).join('')}</select>
+      <button class="cdel" data-del="${x.id}" aria-label="Supprimer ${esc(x.nom)}">✕</button></div>`;
   };
   let corps = '';
   for (const g of groupes.filter(visibles)) {
@@ -364,7 +365,19 @@ function renderCourses() {
     const { error } = await sb.from('rec_courses').update({ coche: v }).eq('id', x.id); if (error) fail(error);
     saveCache();
   });
-  el.querySelectorAll('[data-co]').forEach(d => d.onclick = () => editerArticle(CO.find(y => y.id === d.dataset.co)));
+  el.querySelectorAll('[data-co]').forEach(d => d.onclick = e => { if (e.target.closest('select,.cdel,.cbox')) return; editerArticle(CO.find(y => y.id === d.dataset.co)); });
+  el.querySelectorAll('[data-mg]').forEach(s => { s.onclick = e => e.stopPropagation(); s.onchange = async () => {
+    const x = CO.find(y => y.id === s.dataset.mg), v = s.value || null;
+    const { error } = await sb.from('rec_courses').update({ magasin_id: v }).eq('id', x.id); if (error) return fail(error);
+    CO = CO.map(y => y.id === x.id ? { ...y, magasin_id: v } : y); retenirMagasin(x.nom, v).catch(() => {});
+    saveCache(); render(); toast(v ? `${x.nom} → ${magNom(v)}` : `${x.nom} : sans magasin`);
+  }; });
+  el.querySelectorAll('[data-del]').forEach(b => b.onclick = e => {
+    e.stopPropagation(); const x = CO.find(y => y.id === b.dataset.del);
+    openSheet('Supprimer l\'article', `<p style="margin-top:0">Retirer « <b>${esc(x.nom)}</b> » de la liste de courses ?</p><div class="foot"><button class="btn" id="sNo">Annuler</button><button class="btn pri" id="sYes" style="background:var(--red);border-color:var(--red)">Supprimer</button></div>`);
+    $('sNo').onclick = closeSheet;
+    $('sYes').onclick = async () => { const { error } = await sb.from('rec_courses').delete().eq('id', x.id); if (error) return fail(error); CO = CO.filter(y => y.id !== x.id); saveCache(); closeSheet(); render(); };
+  });
   if ($('coShare')) $('coShare').onclick = partagerCourses;
   if ($('coClean')) $('coClean').onclick = async () => {
     const ids = CO.filter(x => x.coche).map(x => x.id);

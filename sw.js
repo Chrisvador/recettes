@@ -1,5 +1,5 @@
 // Mes recettes : app gardée en cache pour le hors ligne (utile en cuisine), photos en cache.
-const V = 'recettes-v5';
+const V = 'recettes-v6';
 const SHELL = ['./', 'index.html', 'app.js', 'supabase.js', 'manifest.webmanifest', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== 'recettes-photos').map(k => caches.delete(k)))).then(() => self.clients.claim())); });
