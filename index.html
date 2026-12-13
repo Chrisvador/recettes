@@ -36,12 +36,17 @@
 }}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 var(--f-body);
+/* La page ne défile pas : seul #scroller défile, le bandeau du bas fait partie de la mise en page
+   (évite le décalage des éléments « fixed » de Safari sur iPad/iPhone) */
+html,body{height:100%;overflow:hidden}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 var(--f-body);position:relative;
+  display:flex;flex-direction:column;height:100dvh;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+#scroller{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain}
 [hidden]{display:none!important}
 button,input,select,textarea{font:inherit;color:inherit}
 h1,h2,h3,h4{font-family:var(--f-head);font-weight:650;letter-spacing:-.01em;margin:0}
-.wrap{max-width:1100px;margin:0 auto;padding:16px 16px calc(96px + env(safe-area-inset-bottom))}
+.wrap{max-width:1100px;margin:0 auto;padding:16px 16px 88px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);background:var(--paper);border-radius:999px;
   padding:9px 16px;min-height:44px;font-weight:700;cursor:pointer;text-decoration:none;white-space:nowrap;color:var(--fg)}
 .btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
@@ -55,7 +60,7 @@ h1,h2,h3,h4{font-family:var(--f-head);font-weight:650;letter-spacing:-.01em;marg
 .top h1{font-size:30px;line-height:1.1;flex:1;min-width:0}
 .top h1 small{display:block;font:700 12px var(--f-body);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
 
-.nav{position:fixed;left:0;right:0;bottom:0;z-index:15;background:var(--paper);border-top:1px solid var(--line);
+.nav{position:relative;flex:none;z-index:15;background:var(--paper);border-top:1px solid var(--line);
   display:flex;justify-content:center;padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
 .nav button{flex:1;max-width:180px;border:0;background:none;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px;
   padding:6px 4px;border-radius:12px;color:var(--muted);font-size:13px;font-weight:700}
@@ -226,7 +231,7 @@ form.f{display:grid;gap:12px}
 .card.sel{outline:3px solid var(--acc);outline-offset:-3px}
 .selmark{position:absolute;top:8px;right:8px;z-index:2;width:30px;height:30px;border-radius:50%;border:2px solid #fff;background:rgba(0,0,0,.35);color:transparent;display:grid;place-items:center;font-weight:700}
 .card.sel .selmark{background:var(--acc);color:#fff;border-color:var(--acc)}
-.selbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));z-index:17;background:var(--fg);color:var(--bg);border-radius:999px;padding:6px 6px 6px 18px;display:flex;gap:12px;align-items:center;box-shadow:var(--shadow);font-weight:700;max-width:calc(100% - 24px)}
+.selbar{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));z-index:17;background:var(--fg);color:var(--bg);border-radius:999px;padding:6px 6px 6px 18px;display:flex;gap:12px;align-items:center;box-shadow:var(--shadow);font-weight:700;max-width:calc(100% - 24px)}
 .addco{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
 .addco input{flex:1;min-width:180px;border:1px solid var(--line);background:var(--paper);border-radius:999px;padding:10px 16px;min-height:44px}
 .addco select{border:1px solid var(--line);background:var(--paper);border-radius:999px;padding:10px 14px;min-height:44px;max-width:160px}
@@ -269,13 +274,14 @@ form.f{display:grid;gap:12px}
 .viewer .vbar{display:flex;justify-content:flex-end;padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
 .viewer .btn{background:#222;border-color:#444;color:#eee}
 .toast{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:999px;font-weight:700;z-index:60;max-width:calc(100% - 32px);text-align:center}
-.fab{position:fixed;right:calc(18px + env(safe-area-inset-right));bottom:calc(80px + env(safe-area-inset-bottom));z-index:16;box-shadow:var(--shadow)}
+.fab{position:absolute;right:calc(18px + env(safe-area-inset-right));bottom:calc(80px + env(safe-area-inset-bottom));z-index:16;box-shadow:var(--shadow)}
 @media (prefers-color-scheme:dark){.sheet{background:rgba(0,0,0,.78)}.fav{background:rgba(35,32,26,.92)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media print{.nav,.fab,.panel-head .iconbtn,.acts,.top button{display:none!important}.sheet{position:static;background:none}.panel{max-height:none;box-shadow:none;border:0}}
 </style>
 </head>
 <body>
+<div id="scroller">
 <section id="auth" class="wrap" hidden>
   <div class="auth">
     <h1 id="authTitle">Mes recettes</h1>
@@ -326,6 +332,7 @@ form.f{display:grid;gap:12px}
     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14"/></svg><span>Recette</span>
   </button>
 </main>
+</div>
 <nav class="nav" id="nav" hidden aria-label="Sections">
   <button data-v="livre" aria-current="page">
     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 4h7a3 3 0 013 3v13a2 2 0 00-2-2H4z"/><path d="M20 4h-6a3 3 0 00-3 3"/><path d="M20 4v14h-6"/></svg>Recettes</button>

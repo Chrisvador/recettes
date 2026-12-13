@@ -169,7 +169,7 @@ function setView(v) {
   $('vLivre').hidden = v !== 'livre'; $('vImport').hidden = v !== 'import'; $('vCarnet').hidden = v !== 'carnet'; $('vCourses').hidden = v !== 'courses';
   if (v !== 'livre') { selMode = false; sel.clear(); }
   $('title').textContent = { livre: 'Mes recettes', import: 'Nouvelle recette', carnet: 'Carnet', courses: 'Courses' }[v];
-  render(); window.scrollTo(0, 0);
+  render(); $('scroller').scrollTop = 0;
 }
 function render() {
   if (!foyer) return;
@@ -550,7 +550,6 @@ function corpsRecette(r, { apercu = false } = {}) {
     ${apercu ? '' : `<div class="acts">
       <button class="btn pri" id="rCook">Mode cuisine</button>
       <button class="btn" id="rDone">Je l'ai faite</button>
-      <button class="btn" id="rEvol">Faire évoluer</button>
       <button class="btn" id="rAcc">Accords avec la cave</button>
       <button class="btn" id="rCourses">🛒 Ajouter aux courses</button></div>`}
     ${b ? `<div class="egg"><h4>Big Green Egg</h4><dl>
@@ -634,7 +633,6 @@ function openRecette(id, keepScroll = false) {
   $('rNotes').addEventListener('input', autoH); autoH();
   $('rCook').onclick = () => openCook(r);
   $('rDone').onclick = () => realForm(r, null);
-  $('rEvol').onclick = () => evolForm(r);
   $('rAcc').onclick = () => accords(r);
   $('rCourses').onclick = async () => { try { const n = await ajouterAuxCourses([{ r, p: portions[r.id] || r.portions }]); toast(`${plur(n, 'ingrédient ajouté', 'ingrédients ajoutés')} à la liste de courses`); } catch (e) { fail(e); } };
   $('rDel').onclick = () => {
